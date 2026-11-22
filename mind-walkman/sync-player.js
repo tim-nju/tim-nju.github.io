@@ -1,4 +1,5 @@
 import { createListeningSync } from './sync-client.js';
+import { openPrivatePackage } from './sync-transport.js';
 import { mountSyncPanel } from './sync-ui.js';
 
 let client = null;
@@ -137,6 +138,16 @@ async function connect(origin, secret) {
 }
 globalThis.ListeningSync = {
   isProjecting: () => projecting,
+  openPrivatePackage(id) { return openPrivatePackage(localStorage.getItem('mw_sync_origin'), id); },
+  privateSelected(trackId) {
+    if (!client) return;
+    enqueue(async () => {
+      await client.registerTracks(catalog());
+      // Selecting a newly delivered recording must not upload a synthetic position.
+      await client.beginAction({ trackId, kind: 'select' });
+      markPending();
+    });
+  },
   intent(trackId, kind) {
     if (!client || projecting) return;
     const item = allTracks.find(entry => entry.id === trackId);
