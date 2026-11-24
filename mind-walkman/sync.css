@@ -88,6 +88,9 @@
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
+.sync-panel .file-choice {
+  min-height: 44px;
+}
 .sync-panel ::selection {
   color: var(--accent-ink);
   background: var(--accent);

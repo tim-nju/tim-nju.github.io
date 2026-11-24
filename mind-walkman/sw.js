@@ -1,5 +1,5 @@
-const CACHE_NAME = 'mind-walkman-shell-v19';
-const STATIC_ASSETS = ['./', './index.html', './listen.html', './styles.css?v=19', './tracks.js?v=19', './course-data.js?v=19', './storage.js?v=19', './controls.js?v=19', './importer.js?v=19', './app.js?v=19', './sealed-media.js?v=19', './private-delivery.js?v=19', './sync-model.js', './sync-client.js', './sync-store.js', './sync-transport.js', './sync-player.js', './sync-ui.js', './sync.css', './manifest.json', './public/icons/icon-192.png', './public/icons/icon-512.png'];
+const CACHE_NAME = 'mind-walkman-shell-v20';
+const STATIC_ASSETS = ['./', './index.html', './listen.html', './styles.css?v=20', './tracks.js?v=20', './course-data.js?v=20', './storage.js?v=20', './controls.js?v=20', './importer.js?v=20', './app.js?v=20', './sealed-media.js?v=20', './private-delivery.js?v=20', './sync-model.js', './sync-client.js', './sync-store.js', './sync-transport.js', './sync-player.js', './sync-ui.js', './sync.css', './manifest.json', './public/icons/icon-192.png', './public/icons/icon-512.png'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(STATIC_ASSETS.map(asset => new Request(asset, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });

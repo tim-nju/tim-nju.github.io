@@ -30,6 +30,22 @@ function readPrivateCatalog() {
   if (Array.isArray(value) && !value.length) return [];
   return privateCatalog(value);
 }
+function mergePrivateCatalog(incoming, prepare) {
+  return navigator.locks.request('mind-walkman-private-catalog', async () => {
+    const entries = readPrivateCatalog();
+    for (const item of incoming) {
+      const existing = entries.find(entry => entry.id === item.id);
+      if (existing) {
+        if (existing.bytes !== item.bytes || existing.sha256 !== item.sha256) {
+          throw new Error('私人目录 ID 已对应不同音频，请使用新的 ID');
+        }
+      } else entries.push(item);
+    }
+    const validated = privateCatalog(entries);
+    if (prepare) await prepare();
+    localStorage.setItem('mw_private_catalog', JSON.stringify(validated));
+  });
+}
 function privateCatalogStatus(text) {
   let message = document.getElementById('privateCatalogStatus');
   if (!message) {
@@ -157,17 +173,7 @@ function setupImporter() {
     if (!file) return;
     try {
       const incoming = privateCatalog(JSON.parse(await file.text()));
-      const entries = readPrivateCatalog();
-      for (const item of incoming) {
-        const existing = entries.find(entry => entry.id === item.id);
-        if (existing) {
-          if (existing.bytes !== item.bytes || existing.sha256 !== item.sha256) {
-            throw new Error('私人目录 ID 已对应不同音频，请使用新的 ID');
-          }
-        } else entries.push(item);
-      }
-      privateCatalog(entries);
-      localStorage.setItem('mw_private_catalog', JSON.stringify(entries));
+      await mergePrivateCatalog(incoming);
       location.reload();
     } catch (error) {
       if (error instanceof Error) privateCatalogStatus(`私人目录导入失败：${error.message}。原目录未更改。`);
