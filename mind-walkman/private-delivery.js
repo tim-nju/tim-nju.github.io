@@ -4,19 +4,20 @@ window.addEventListener('hashchange', () => {
 (() => {
   const fragment = new URLSearchParams(location.hash.slice(1));
   const fromLink = fragment.has('listen');
-  const settings = byId('settingsSyncContainer');
+  const settings = byId('settingsPrivateContainer') || byId('settingsSyncContainer');
   if (!fromLink && !settings) return;
   const panel = document.createElement(fromLink ? 'section' : 'details');
-  panel.className = fromLink ? 'import-section' : 'sync-panel';
+  panel.className = fromLink ? 'import-section private-banner-card' : 'sync-panel';
   panel.setAttribute('aria-label', '私人收听');
   const message = document.createElement('p');
   message.setAttribute('role', 'status');
   message.setAttribute('aria-live', 'polite');
   const retry = document.createElement('button');
-  retry.className = 'import-button';
+  retry.className = 'pill-toggle import-button';
   retry.type = 'button';
   retry.textContent = '重新准备';
   retry.hidden = true;
+  let playReadyBtn = null;
   let pending;
   let busy = false;
   let form;
@@ -54,7 +55,7 @@ window.addEventListener('hashchange', () => {
     const choose = document.createElement('button');
     choose.className = 'file-choice';
     choose.type = 'button';
-    choose.textContent = '选择私人收听入口';
+    choose.textContent = '📂 选择私人收听入口 (.webloc)';
     const fileInput = document.createElement('input');
     fileInput.type = 'file';
     fileInput.accept = '.webloc';
@@ -75,6 +76,15 @@ window.addEventListener('hashchange', () => {
     submit.type = 'submit';
     submit.textContent = '开通并下载';
     form.append(label, submit);
+    playReadyBtn = document.createElement('button');
+    playReadyBtn.type = 'button';
+    playReadyBtn.className = 'pill-toggle active';
+    playReadyBtn.textContent = '立即开始收听 ▶️';
+    playReadyBtn.hidden = true;
+    playReadyBtn.addEventListener('click', () => {
+      globalThis.closeSettingsModal?.();
+      playAudio(true);
+    });
     fileInput.addEventListener('change', async () => {
       const file = fileInput.files[0];
       fileInput.value = '';
@@ -100,7 +110,7 @@ window.addEventListener('hashchange', () => {
       code.blur();
       if (pending) void prepare();
     });
-    panel.append(summary, message, choose, fileInput, form, retry);
+    panel.append(summary, message, choose, fileInput, form, retry, playReadyBtn);
     settings.append(panel);
   }
 
@@ -109,6 +119,7 @@ window.addEventListener('hashchange', () => {
     busy = true;
     if (submit) submit.disabled = true;
     retry.hidden = true;
+    if (playReadyBtn) playReadyBtn.hidden = true;
     panel.dataset.ready = 'pending';
     message.textContent = '正在安全准备私人录音，请保持页面打开…';
     try {
@@ -145,6 +156,7 @@ window.addEventListener('hashchange', () => {
         library = { id: 'private-library', title: '私人录音', tracks: [] };
         topics.push(library);
         byId('topicSelect').append(new Option(library.title, library.id));
+        if (typeof renderTopicSegments === 'function') renderTopicSegments();
       }
       let target = allTracks.find(item => item.id === incoming.id);
       if (!target) { target = incoming; library.tracks.push(target); allTracks.push(target); }
@@ -157,9 +169,10 @@ window.addEventListener('hashchange', () => {
       pending = undefined;
       if (form) form.hidden = true;
       if (!fromLink) panel.querySelector('.file-choice').hidden = true;
+      if (playReadyBtn) playReadyBtn.hidden = false;
       message.textContent = fromLink
         ? '已准备好，点击播放即可收听；以后打开播放器会续播。'
-        : '已准备好。关闭设置后点播放；以后直接从桌面打开 App，可在「私人录音」继续听。';
+        : '已准备好。点击下方按钮即可收听；以后直接从桌面打开 App，可在「私人录音」继续听。';
       panel.dataset.ready = 'true';
     } catch (error) {
       if (!(error instanceof Error)) throw error;

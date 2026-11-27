@@ -51,6 +51,7 @@ function privateCatalogStatus(text) {
   if (!message) {
     message = document.createElement('p');
     message.id = 'privateCatalogStatus';
+    message.className = 'status-line';
     message.setAttribute('role', 'status');
     message.setAttribute('aria-live', 'polite');
     document.getElementById('importSection').before(message);
@@ -62,9 +63,13 @@ function resetImportSelection() {
   importTopic = null;
   byId('importPreview').textContent = '可一次选择整个文件夹，也可以分批选择音频文件。';
   byId('btnStartImport').hidden = true;
+  const playNow = byId('btnImportPlayNow');
+  if (playNow) playNow.hidden = true;
 }
 function showImportSelection(files) {
   if (importController) return;
+  const playNow = byId('btnImportPlayNow');
+  if (playNow) playNow.hidden = true;
   importTopic = typeof topic !== 'undefined' ? topic : null;
   const availableTracks = (typeof allTracks !== 'undefined' && Array.isArray(allTracks))
     ? allTracks
@@ -118,6 +123,8 @@ async function importSelectedFiles() {
   importController = controller;
   for (const id of ['folderInput', 'filesInput', 'btnStartImport']) byId(id).disabled = true;
   byId('btnStopImport').hidden = false;
+  const playNow = byId('btnImportPlayNow');
+  if (playNow) playNow.hidden = true;
   renderList();
   let completed = 0;
   let skipped = 0;
@@ -133,6 +140,7 @@ async function importSelectedFiles() {
       completed++;
       renderList();
       updateOfflineStatus();
+      globalThis.updateQuickImportPrompt?.();
       if (entry.track.id === track.id && !sourceReady) status('本集已导入，点击播放即可收听。');
     }
     const availableTopics = (typeof topics !== 'undefined' && Array.isArray(topics))
@@ -148,6 +156,13 @@ async function importSelectedFiles() {
       return `“${t.title}”现有 ${ready}/${t.tracks?.length || ready} 集`;
     }).join('；');
     byId('importStatus').textContent = `本次成功导入 ${completed} 集，已有 ${skipped} 集无需重复导入。${topicSummaries}。全部已就绪内容可随时离线收听。`;
+    if (playNow && (completed > 0 || skipped > 0)) {
+      const targetReady = cacheKeys.has(track.id) ? track : entries.find(e => cacheKeys.has(e.track.id))?.track;
+      if (targetReady) {
+        playNow.dataset.targetTrackId = targetReady.id;
+        playNow.hidden = false;
+      }
+    }
   } catch (error) {
     if (error instanceof Error) byId('importStatus').textContent = `${error.name === 'AbortError' ? '导入已停止' : `${currentName} 导入失败：${error.message}`}。已完成 ${completed} 集，已有 ${skipped} 集；重新选择文件即可继续，已完成内容会保留。`;
     else throw error;
@@ -156,11 +171,13 @@ async function importSelectedFiles() {
     for (const id of ['folderInput', 'filesInput', 'btnStartImport']) byId(id).disabled = false;
     byId('btnStopImport').hidden = true;
     renderList();
+    globalThis.updateQuickImportPrompt?.();
   }
 }
 function setupImporter() {
   const label = document.createElement('label');
-  label.textContent = '导入私人目录 ';
+  label.className = 'file-choice catalog-file-choice';
+  label.textContent = '📄 导入私人目录 (.json)';
   const input = document.createElement('input');
   input.id = 'privateCatalogInput';
   input.type = 'file';
@@ -186,4 +203,14 @@ function setupImporter() {
   });
   byId('btnStartImport').addEventListener('click', importSelectedFiles);
   byId('btnStopImport').addEventListener('click', () => importController?.abort());
+  const playNow = byId('btnImportPlayNow');
+  if (playNow) {
+    playNow.addEventListener('click', async () => {
+      const targetId = playNow.dataset.targetTrackId;
+      const targetItem = (typeof allTracks !== 'undefined' && targetId) ? allTracks.find(t => t.id === targetId) : null;
+      globalThis.closeSettingsModal?.();
+      if (targetItem && targetItem.id !== track.id) await selectTrack(targetItem, true, true);
+      else await playAudio(true);
+    });
+  }
 }
