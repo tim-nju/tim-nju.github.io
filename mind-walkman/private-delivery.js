@@ -127,50 +127,83 @@ window.addEventListener('hashchange', () => {
       const readPart = await globalThis.ListeningSync.openPrivatePackage(envelope.id);
       const download = async label => SealedMedia.open(envelope, label, await readPart(label));
       const manifest = JSON.parse(new TextDecoder().decode(await download('manifest')));
-      const partSize = manifest.partSize ?? 8 * 1024 * 1024;
-      if (manifest.version !== 1 || ![524288, 1048576, 8388608].includes(partSize) || !Number.isSafeInteger(manifest.parts) || manifest.parts < 1 || manifest.parts > 1024) {
+      const partSize = manifest?.partSize ?? 8 * 1024 * 1024;
+      const additional = manifest?.additionalTracks === undefined ? [] : manifest.additionalTracks;
+      if (manifest?.version !== 1 || ![524288, 1048576, 8388608].includes(partSize) ||
+          !Array.isArray(additional) || additional.length >= 1024) {
         throw new Error('私人收听包格式无效');
       }
-      const incoming = privateCatalog([manifest.track])[0];
-      if (incoming.bytes > 512 * 1024 * 1024 || manifest.parts !== Math.ceil(incoming.bytes / partSize)) {
-        throw new Error('私人收听包长度无效');
-      }
-      let recording = await AudioStore.get(incoming.id);
-      if (!recording) {
-        const pieces = [];
-        for (let index = 0; index < manifest.parts; index++) {
-          message.textContent = `正在准备 ${incoming.title}（${index + 1}/${manifest.parts}）…首次准备后可离线收听。`;
-          const bytes = await download(String(index));
-          const expected = Math.min(partSize, incoming.bytes - index * partSize);
-          if (bytes.byteLength !== expected) throw new Error('录音分块长度不符');
-          pieces.push(new Blob([bytes]));
+      const entries = [{ track: manifest.track, firstPart: 0, parts: manifest.parts }, ...additional];
+      const incoming = privateCatalog(entries.map(entry => entry?.track));
+      // The original track still owns labels 0 through manifest.parts - 1.
+      let nextPart = 0;
+      let totalBytes = 0;
+      const recordings = incoming.map((item, index) => {
+        const { firstPart, parts } = entries[index];
+        totalBytes += item.bytes;
+        if (firstPart !== nextPart || parts !== Math.ceil(item.bytes / partSize) ||
+            parts > 1024 - nextPart || totalBytes > 512 * 1024 * 1024) {
+          throw new Error('私人收听包长度无效');
         }
-        recording = new Blob(pieces, { type: incoming.mime });
+        nextPart += parts;
+        return { item, firstPart, parts };
+      });
+      const blobs = new Map();
+      for (const { item, firstPart, parts } of recordings) {
+        let recording = await AudioStore.get(item.id);
+        if (!recording) {
+          const pieces = [];
+          for (let index = 0; index < parts; index++) {
+            message.textContent = `正在准备 ${item.title}（${index + 1}/${parts}）…首次准备后可离线收听。`;
+            const bytes = await download(String(firstPart + index));
+            const expected = Math.min(partSize, item.bytes - index * partSize);
+            if (bytes.byteLength !== expected) throw new Error('录音分块长度不符');
+            pieces.push(new Blob([bytes]));
+          }
+          recording = new Blob(pieces, { type: item.mime });
+        }
+        blobs.set(item.id, recording);
       }
-      await mergePrivateCatalog([incoming], async () => {
-        const cached = await AudioStore.get(incoming.id);
-        await AudioStore.importFile(incoming, cached ?? recording, new AbortController().signal);
+      let repeat = false;
+      await mergePrivateCatalog(incoming, async () => {
+        repeat = readPrivateCatalog().some(item => item.id === incoming[0].id);
+        const { signal } = new AbortController();
+        for (const item of incoming) {
+          const cached = await AudioStore.get(item.id);
+          await AudioStore.importFile(item, cached ?? blobs.get(item.id), signal);
+        }
       });
       let library = topics.find(item => item.id === 'private-library');
       if (!library) {
         library = { id: 'private-library', title: '私人录音', tracks: [] };
         topics.push(library);
         byId('topicSelect').append(new Option(library.title, library.id));
-        if (typeof renderTopicSegments === 'function') renderTopicSegments();
       }
-      let target = allTracks.find(item => item.id === incoming.id);
-      if (!target) { target = incoming; library.tracks.push(target); allTracks.push(target); }
+      const newTracks = incoming.filter(item => !allTracks.some(existing => existing.id === item.id));
+      library.tracks.push(...newTracks);
+      allTracks.push(...newTracks);
+      if (newTracks.length && typeof renderTopicSegments === 'function') renderTopicSegments();
+      const selected = track;
+      const reloadSelected = !sourceReady && !cacheKeys.has(selected.id) && blobs.has(selected.id);
       await refreshCache();
-      localStorage.setItem('mw_lastTrack', target.id);
-      localStorage.setItem(`mw_lastTrack_${library.id}`, target.id);
-      globalThis.ListeningSync.privateSelected(target.id);
-      await selectTrack(target, false, false);
+      if (!repeat) {
+        const target = allTracks.find(item => item.id === incoming[0].id);
+        localStorage.setItem('mw_lastTrack', target.id);
+        localStorage.setItem(`mw_lastTrack_${library.id}`, target.id);
+        globalThis.ListeningSync.privateSelected(target.id);
+        await selectTrack(target, false, false);
+      } else if (reloadSelected && !sourceReady && selected === track) {
+        await selectTrack(selected, false, false);
+      }
       byId('importSection').hidden = true;
       pending = undefined;
       if (form) form.hidden = true;
       if (!fromLink) panel.querySelector('.file-choice').hidden = true;
-      if (playReadyBtn) playReadyBtn.hidden = false;
-      message.textContent = fromLink
+      const selectedForPlayback = blobs.has(track.id);
+      if (playReadyBtn) playReadyBtn.hidden = !selectedForPlayback;
+      message.textContent = !selectedForPlayback
+        ? '已准备好。可在「私人录音」选择收听。'
+        : fromLink
         ? '已准备好，点击播放即可收听；以后打开播放器会续播。'
         : '已准备好。点击下方按钮即可收听；以后直接从桌面打开 App，可在「私人录音」继续听。';
       panel.dataset.ready = 'true';
