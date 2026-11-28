@@ -32,9 +32,17 @@
       </div>
     </header>
 
-    <div class="topic-bar-wrap">
-      <nav class="topic-segmented-bar" id="topicSegmentedBar" role="tablist" aria-label="收听专题"></nav>
-    </div>
+    <!-- Current Topic Switcher Bar (Opens Vertical Library Shelf Sheet) -->
+    <button type="button" class="current-topic-bar" id="btnOpenShelf" aria-haspopup="dialog" aria-controls="shelfBackdrop" title="打开心智书架切换课程或录音">
+      <span class="shelf-trigger-left">
+        <span class="shelf-trigger-icon" id="currentTopicIcon" aria-hidden="true">🌱</span>
+        <span class="shelf-trigger-text">
+          <span class="shelf-trigger-title" id="currentTopicTitle">黎雄 · 生命分享</span>
+          <span class="shelf-trigger-sub" id="currentTopicSummary">1 集 · 已听 0%</span>
+        </span>
+      </span>
+      <span class="shelf-trigger-badge" id="shelfTriggerCount">书架 ▾</span>
+    </button>
     <section class="topic-picker"><label for="topicSelect">收听专题</label><select id="topicSelect"></select></section>
 
     <!-- Main Player Card -->
@@ -168,8 +176,9 @@
           <span id="topicCount" class="section-hint"></span>
         </div>
         <div class="section-actions">
-          <button class="pill-toggle btn-locate-track" id="btnLocateTrack" title="定位到当前正在收听的剧集">📍 定位当前集</button>
-          <button class="pill-toggle" id="btnToggleAllFold" title="展开或折叠全部集数">全部展开</button>
+          <button type="button" class="pill-toggle btn-locate-track" id="btnLocateTrack" title="定位到当前正在收听的剧集">📍 定位当前集</button>
+          <button type="button" class="pill-toggle" id="btnToggleSortOrder" title="切换正序或倒序排列" hidden>正序 ↑</button>
+          <button type="button" class="pill-toggle" id="btnToggleAllFold" title="展开全部分卷或仅展开当前分卷" hidden>展开全卷</button>
         </div>
       </div>
 
@@ -190,14 +199,8 @@
         <button class="pill-toggle" id="btnStopCache" hidden>停止后续缓存</button>
       </div>
       <p id="cacheStatus" class="status-line" role="status">缓存整专题会下载所有音频，请留意设备剩余空间。</p>
-      <div id="foldPrevBanner" class="track-fold-banner fold-prev" hidden>
-        <button type="button" class="btn-fold-toggle" id="btnTogglePrevTracks">展开已听集数 ▾</button>
-      </div>
       <ol id="trackList" class="track-list"></ol>
       <p id="trackFilterEmpty" class="filter-empty-hint" hidden>没有匹配的集数，<button type="button" id="btnResetFilter" class="inline-link-btn">重置筛选条件</button></p>
-      <div id="foldFutureBanner" class="track-fold-banner fold-future" hidden>
-        <button type="button" class="btn-fold-toggle" id="btnToggleFutureTracks">展开后续集数 ▾</button>
-      </div>
     </section>
 
     <!-- Synchronized Chapters & Core Takeaways -->
@@ -237,6 +240,34 @@
     </div>
   </aside>
 
+  <!-- Library Shelf Drawer (Scalable Multi-Course & Private Audio Switcher) -->
+  <div id="shelfBackdrop" class="modal-backdrop" hidden>
+    <div id="shelfSheet" class="settings-sheet shelf-sheet" role="dialog" aria-modal="true" aria-labelledby="shelfHeading">
+      <div class="sheet-grabber" id="shelfGrabber" aria-hidden="true"><span></span></div>
+      <div class="settings-header" id="shelfHeader">
+        <div class="shelf-header-titles">
+          <h3 id="shelfHeading">📚 心智书架</h3>
+          <span class="section-hint" id="shelfHeaderMeta"></span>
+        </div>
+        <button id="btnCloseShelf" class="btn-close-sheet" aria-label="关闭书架">✕</button>
+      </div>
+      <div class="shelf-toolbar">
+        <div class="search-input-wrap">
+          <input type="search" id="shelfSearchInput" class="track-search-input" placeholder="搜索课程、讲者或单集关键词…" aria-label="搜索心智书架">
+          <button type="button" id="btnClearShelfSearch" class="btn-clear-search" hidden aria-label="清空书架搜索">✕</button>
+        </div>
+        <div class="filter-chips shelf-category-chips" id="shelfCategoryBar" role="tablist" aria-label="书架分类">
+          <button type="button" class="filter-chip active" data-shelf-cat="all">全部</button>
+          <button type="button" class="filter-chip" data-shelf-cat="classic">经典长课</button>
+          <button type="button" class="filter-chip" data-shelf-cat="life">生命与职场</button>
+          <button type="button" class="filter-chip" data-shelf-cat="private" id="shelfCatPrivate" hidden>🔒 私人录音</button>
+        </div>
+      </div>
+      <div class="settings-body shelf-body" id="shelfTopicList" role="listbox" aria-label="可选收听专题"></div>
+    </div>
+  </div>
+
+  <!-- Settings & Sync Sheet -->
   <div id="settingsBackdrop" class="modal-backdrop" hidden>
     <div id="settingsSheet" class="settings-sheet" role="dialog" aria-modal="true" aria-labelledby="settingsHeading">
       <div class="sheet-grabber" id="sheetGrabber" aria-hidden="true"><span></span></div>

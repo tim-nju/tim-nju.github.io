@@ -1,5 +1,5 @@
 const topics = [
-  { id: 'lixiong', title: '黎雄 · 生命分享', shortTitle: '黎雄 · 生命分享', speaker: '黎雄', tracks: [ORIGINAL_TRACK] },
+  { id: 'lixiong', title: '黎雄 · 生命分享', speaker: '黎雄', category: 'life', icon: '🌱', tracks: [ORIGINAL_TRACK] },
   COURSE_TOPIC,
   HOPE_TOPIC,
   BIBLE_TOPIC,
@@ -11,7 +11,7 @@ catch (error) {
   if (error instanceof Error) privateCatalogStatus(`私人目录读取失败：${error.message}。已保留原数据，修复前不能导入新目录。`);
   else throw error;
 }
-if (privateTracks.length) topics.push({ id: 'private-library', title: '私人录音', shortTitle: '私人录音', tracks: privateTracks });
+if (privateTracks.length) topics.push({ id: 'private-library', title: '私人录音', category: 'private', icon: '🔒', tracks: privateTracks });
 const byId = id => document.getElementById(id);
 const audio = byId('audioPlayer');
 const canFetchTrack = item => !item.localOnly && (!item.privateAudio || ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname));
@@ -70,6 +70,7 @@ function updateListProgress() {
       }
     }
   }
+  globalThis.refreshVolumeAndShelfStats?.();
 }
 // Local-only recency is paired with its position; it never orders cloud sync records.
 let resumePlaybackTrack = null;
@@ -154,54 +155,207 @@ function findActiveTrack(targetTopic) {
   }
   return targetTopic.tracks[0];
 }
-let listFoldState = { expandPrev: false, expandFuture: false, forceAll: false };
+let listFoldState = { forceAll: false };
+let expandedVolumeIds = new Set();
 let listFilterState = { query: '', mode: 'all' };
-function conciseTopicTitle(item) {
-  if (item.shortTitle) return item.shortTitle;
-  const map = {
-    'hope-workplace': '万力豪 · 职场法则',
-    'bible': '《圣经》· 孙大中',
-    'diamond': '聖嚴法師 · 金剛經导读'
-  };
-  return map[item.id] || item.title;
+let shelfState = { category: 'all', query: '' };
+
+function topicCategory(item) {
+  if (item.category) return item.category;
+  if (item.id === 'private-library') return 'private';
+  if (['daodejing', 'diamond', 'bible'].includes(item.id) || (item.tracks?.length || 0) >= 3) return 'classic';
+  return 'life';
 }
+function topicIcon(item) {
+  if (item.icon) return item.icon;
+  const icons = {
+    'daodejing': '☯️',
+    'diamond': '🪷',
+    'bible': '📖',
+    'hope-workplace': '💼',
+    'private-library': '🔒',
+    'lixiong': '🌱'
+  };
+  return icons[item.id] || '🎧';
+}
+function cleanEpisodeTitle(raw) {
+  return String(raw || '').replace(/mp3$/i, '').replace(/_/g, ' · ');
+}
+function topicProgressSummary(targetTopic) {
+  const list = targetTopic?.tracks || [];
+  const total = list.length;
+  if (!total) return { total: 0, completed: 0, cached: 0, pct: 0, summaryText: '暂无音轨' };
+  const cached = list.filter(t => cacheKeys.has(t.id)).length;
+  if (total === 1) {
+    const prog = readProgress(list[0]);
+    const dur = prog.duration || list[0].duration;
+    const pct = prog.completed ? 100 : (Number.isFinite(dur) && dur > 0 ? Math.min(99, Math.max(0, Math.floor(prog.furthest / dur * 100))) : 0);
+    return {
+      total: 1,
+      completed: prog.completed ? 1 : 0,
+      cached,
+      pct,
+      summaryText: `单集 · ${progressLabel(list[0])}`
+    };
+  }
+  let completed = 0;
+  let ratioSum = 0;
+  for (const item of list) {
+    const prog = readProgress(item);
+    if (prog.completed) {
+      completed++;
+      ratioSum += 1;
+    } else {
+      const dur = prog.duration || item.duration;
+      if (Number.isFinite(dur) && dur > 0) ratioSum += Math.min(0.99, Math.max(0, prog.furthest / dur));
+    }
+  }
+  const pct = Math.min(100, Math.max(0, Math.round(ratioSum / total * 100)));
+  return {
+    total,
+    completed,
+    cached,
+    pct,
+    summaryText: `共 ${total} 集 · 已听完 ${completed}/${total}`
+  };
+}
+function updateCurrentTopicBar() {
+  if (!topic) return;
+  const stats = topicProgressSummary(topic);
+  const iconEl = byId('currentTopicIcon');
+  const titleEl = byId('currentTopicTitle');
+  const sumEl = byId('currentTopicSummary');
+  const countBadge = byId('shelfTriggerCount');
+  if (iconEl) iconEl.textContent = topicIcon(topic);
+  if (titleEl) titleEl.textContent = topic.title;
+  if (sumEl) {
+    const activeIdx = topic.tracks.indexOf(track);
+    const activeHint = topic.tracks.length > 1 && activeIdx >= 0 ? ` · 当前第 ${activeIdx + 1} 集` : '';
+    sumEl.textContent = `${stats.summaryText}${activeHint}`;
+  }
+  if (countBadge) countBadge.textContent = `切换书架 (${topics.length}) ▾`;
+  const artIcon = document.querySelector?.('.track-icon');
+  if (artIcon) artIcon.textContent = topicIcon(topic);
+}
+
 function renderTopicSegments() {
-  const bar = byId('topicSegmentedBar');
-  if (!bar) return;
-  bar.replaceChildren(...topics.map(item => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `topic-pill ${item.id === topic?.id ? 'is-active' : ''}`;
-    btn.dataset.topicId = item.id;
-    btn.title = item.title;
-    btn.setAttribute('role', 'tab');
-    btn.setAttribute('aria-selected', item.id === topic?.id ? 'true' : 'false');
-    const label = document.createElement('span');
-    label.textContent = conciseTopicTitle(item);
-    const count = document.createElement('span');
-    count.className = 'topic-pill-count';
-    count.textContent = item.tracks.length;
-    btn.append(label, count);
-    btn.addEventListener('click', () => {
-      if (item.id === topic?.id) return;
+  updateCurrentTopicBar();
+  const listHost = byId('shelfTopicList');
+  if (!listHost) return;
+  const privTab = byId('shelfCatPrivate');
+  if (privTab) privTab.hidden = !topics.some(t => topicCategory(t) === 'private');
+  const headerMeta = byId('shelfHeaderMeta');
+  if (headerMeta) {
+    const totalEps = topics.reduce((sum, t) => sum + (t.tracks?.length || 0), 0);
+    headerMeta.textContent = `${topics.length} 部专题 · 共 ${totalEps} 集`;
+  }
+
+  const q = shelfState.query.trim().toLowerCase();
+  const matchedTopics = [];
+  for (const item of topics) {
+    if (shelfState.category !== 'all' && topicCategory(item) !== shelfState.category) continue;
+    let matchedEpisode = null;
+    if (q) {
+      const inTitle = item.title.toLowerCase().includes(q) || String(item.speaker || '').toLowerCase().includes(q);
+      matchedEpisode = item.tracks.find(ep => ep.title.toLowerCase().includes(q));
+      if (!inTitle && !matchedEpisode) continue;
+    }
+    matchedTopics.push({ item, matchedEpisode });
+  }
+
+  if (!matchedTopics.length) {
+    const empty = document.createElement('p');
+    empty.className = 'filter-empty-hint';
+    empty.textContent = '书架中没有匹配的专题，试试切换分类或清空搜索词。';
+    listHost.replaceChildren(empty);
+    return;
+  }
+
+  listHost.replaceChildren(...matchedTopics.map(({ item, matchedEpisode }) => {
+    const isCurrent = item.id === topic?.id;
+    const stats = topicProgressSummary(item);
+    const activeEp = isCurrent ? track : findActiveTrack(item);
+    const activeEpIdx = activeEp ? item.tracks.indexOf(activeEp) : 0;
+
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = `shelf-topic-card topic-pill ${isCurrent ? 'is-active' : ''}`;
+    card.dataset.topicId = item.id;
+    card.setAttribute('role', 'option');
+    card.setAttribute('aria-selected', isCurrent ? 'true' : 'false');
+
+    const top = document.createElement('span');
+    top.className = 'shelf-card-top';
+    const iconSpan = document.createElement('span');
+    iconSpan.className = 'shelf-card-icon';
+    iconSpan.textContent = topicIcon(item);
+    const titleWrap = document.createElement('span');
+    titleWrap.className = 'shelf-card-title-wrap';
+    const titleSpan = document.createElement('span');
+    titleSpan.className = 'shelf-card-title';
+    titleSpan.textContent = item.title;
+    const subSpan = document.createElement('span');
+    subSpan.className = 'shelf-card-speaker';
+    const speakerStr = item.speaker ? `${item.speaker} · ` : '';
+    const cacheStr = stats.cached === stats.total && stats.total > 0
+      ? '✓ 全本可离线'
+      : stats.cached > 0 ? `已缓存 ${stats.cached}/${stats.total}` : '在线/待导入';
+    subSpan.textContent = `${speakerStr}${stats.summaryText} · ${cacheStr}`;
+    titleWrap.append(titleSpan, subSpan);
+
+    const statusBadge = document.createElement('span');
+    statusBadge.className = `shelf-card-badge ${isCurrent ? 'current' : ''}`;
+    statusBadge.textContent = isCurrent ? '正在听' : `${stats.total} 集`;
+    top.append(iconSpan, titleWrap, statusBadge);
+
+    const resumeLine = document.createElement('span');
+    resumeLine.className = 'shelf-card-resume';
+    if (matchedEpisode && q) {
+      const mIdx = item.tracks.indexOf(matchedEpisode);
+      resumeLine.textContent = `🔍 匹配第 ${mIdx + 1} 集：${cleanEpisodeTitle(matchedEpisode.title)}`;
+    } else if (activeEp) {
+      resumeLine.textContent = item.tracks.length > 1
+        ? `续播定位：${String(activeEpIdx + 1).padStart(3, '0')} ${cleanEpisodeTitle(activeEp.title)}`
+        : `内容：${cleanEpisodeTitle(activeEp.title)}`;
+    }
+
+    const barTrack = document.createElement('span');
+    barTrack.className = 'shelf-card-progress';
+    const barFill = document.createElement('span');
+    barFill.className = 'shelf-card-progress-fill';
+    if (barFill.style) barFill.style.width = `${stats.pct}%`;
+    barTrack.append(barFill);
+
+    card.append(top, resumeLine, barTrack);
+    card.addEventListener('click', () => {
+      globalThis.closeShelfModal?.();
+      if (matchedEpisode && q) {
+        localStorage.setItem(`mw_lastTrack_${item.id}`, matchedEpisode.id);
+      }
+      if (item.id === topic?.id) {
+        if (matchedEpisode && q && matchedEpisode.id !== track.id) {
+          selectTrack(matchedEpisode, false, true);
+        }
+        scrollToActiveTrack({ behavior: 'smooth', block: 'center', flash: true });
+        return;
+      }
       byId('topicSelect').value = item.id;
       byId('topicSelect').dispatchEvent(new Event('change'));
     });
-    return btn;
+    return card;
   }));
 }
 function updateActiveTopicSegment() {
-  const bar = byId('topicSegmentedBar');
-  if (!bar) return;
-  for (const pill of bar.querySelectorAll('.topic-pill')) {
-    const isActive = pill.dataset.topicId === topic?.id;
-    pill.classList.toggle('is-active', isActive);
-    pill.setAttribute('aria-selected', isActive ? 'true' : 'false');
-    if (isActive && pill.scrollIntoView) {
-      pill.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
-    }
+  updateCurrentTopicBar();
+  const listHost = byId('shelfTopicList');
+  if (!listHost) return;
+  for (const card of listHost.querySelectorAll('.shelf-topic-card')) {
+    const isActive = card.dataset.topicId === topic?.id;
+    card.classList?.toggle?.('is-active', isActive);
+    card.setAttribute('aria-selected', isActive ? 'true' : 'false');
   }
 }
+
 function syncThemeColorMeta(mode) {
   const meta = byId('metaThemeColor');
   if (!meta) return;
@@ -225,25 +379,46 @@ function applyTheme(mode) {
   }
   syncThemeColorMeta(mode);
 }
+function syncBodyScrollLock() {
+  if (!document.body?.style) return;
+  const settingsOpen = byId('settingsBackdrop') && !byId('settingsBackdrop').hidden;
+  const shelfOpen = byId('shelfBackdrop') && !byId('shelfBackdrop').hidden;
+  document.body.style.overflow = (settingsOpen || shelfOpen) ? 'hidden' : '';
+}
+function bindSheetSwipeDismiss(grabber, header, onClose) {
+  let touchStartY = null;
+  for (const dragArea of [grabber, header]) {
+    if (!dragArea) continue;
+    dragArea.addEventListener('touchstart', e => {
+      if (e.touches?.length === 1) touchStartY = e.touches[0].clientY;
+    }, { passive: true });
+    dragArea.addEventListener('touchend', e => {
+      if (touchStartY !== null && e.changedTouches?.length === 1) {
+        if (e.changedTouches[0].clientY - touchStartY > 55) onClose();
+      }
+      touchStartY = null;
+    }, { passive: true });
+  }
+}
 function setupSettingsModal() {
   const backdrop = byId('settingsBackdrop');
   const btnOpen = byId('btnOpenSettings');
   const btnClose = byId('btnCloseSettings');
   const openModal = (focusTargetId = null) => {
     if (!backdrop) return;
+    globalThis.closeShelfModal?.();
     backdrop.hidden = false;
-    if (document.body?.style) document.body.style.overflow = 'hidden';
+    syncBodyScrollLock();
     if (focusTargetId) {
       requestAnimationFrame(() => {
-        const target = byId(focusTargetId);
-        target?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+        byId(focusTargetId)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
       });
     }
   };
   const closeModal = () => {
     if (!backdrop) return;
     backdrop.hidden = true;
-    if (document.body?.style) document.body.style.overflow = '';
+    syncBodyScrollLock();
   };
   globalThis.openSettingsModal = openModal;
   globalThis.closeSettingsModal = closeModal;
@@ -255,26 +430,63 @@ function setupSettingsModal() {
       if (event.target === backdrop) closeModal();
     });
   }
-  window.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && backdrop && !backdrop.hidden) closeModal();
+  bindSheetSwipeDismiss(byId('sheetGrabber'), byId('settingsHeader'), closeModal);
+
+  const shelfBackdrop = byId('shelfBackdrop');
+  const openShelf = () => {
+    if (!shelfBackdrop) return;
+    closeModal();
+    renderTopicSegments();
+    shelfBackdrop.hidden = false;
+    syncBodyScrollLock();
+  };
+  const closeShelf = () => {
+    if (!shelfBackdrop) return;
+    shelfBackdrop.hidden = true;
+    syncBodyScrollLock();
+  };
+  globalThis.openShelfModal = openShelf;
+  globalThis.closeShelfModal = closeShelf;
+  byId('btnOpenShelf')?.addEventListener('click', openShelf);
+  byId('btnCloseShelf')?.addEventListener('click', closeShelf);
+  if (shelfBackdrop) {
+    shelfBackdrop.addEventListener('click', event => {
+      if (event.target === shelfBackdrop) closeShelf();
+    });
+  }
+  bindSheetSwipeDismiss(byId('shelfGrabber'), byId('shelfHeader'), closeShelf);
+
+  const shelfSearch = byId('shelfSearchInput');
+  const shelfClear = byId('btnClearShelfSearch');
+  if (shelfSearch) {
+    shelfSearch.addEventListener('input', () => {
+      shelfState.query = shelfSearch.value;
+      if (shelfClear) shelfClear.hidden = !shelfSearch.value;
+      renderTopicSegments();
+    });
+  }
+  if (shelfClear && shelfSearch) {
+    shelfClear.addEventListener('click', () => {
+      shelfSearch.value = '';
+      shelfState.query = '';
+      shelfClear.hidden = true;
+      renderTopicSegments();
+    });
+  }
+  document.querySelectorAll('[data-shelf-cat]').forEach(chip => {
+    chip.addEventListener('click', () => {
+      shelfState.category = chip.dataset.shelfCat || 'all';
+      document.querySelectorAll('[data-shelf-cat]').forEach(c => c.classList?.toggle?.('active', c === chip));
+      renderTopicSegments();
+    });
   });
 
-  const grabber = byId('sheetGrabber');
-  const header = byId('settingsHeader');
-  let touchStartY = null;
-  for (const dragArea of [grabber, header]) {
-    if (!dragArea) continue;
-    dragArea.addEventListener('touchstart', e => {
-      if (e.touches?.length === 1) touchStartY = e.touches[0].clientY;
-    }, { passive: true });
-    dragArea.addEventListener('touchend', e => {
-      if (touchStartY !== null && e.changedTouches?.length === 1) {
-        const deltaY = e.changedTouches[0].clientY - touchStartY;
-        if (deltaY > 55) closeModal();
-      }
-      touchStartY = null;
-    }, { passive: true });
-  }
+  window.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      if (backdrop && !backdrop.hidden) closeModal();
+      if (shelfBackdrop && !shelfBackdrop.hidden) closeShelf();
+    }
+  });
 
   const savedTheme = localStorage.getItem('mw_theme') || 'system';
   applyTheme(savedTheme);
@@ -294,35 +506,76 @@ function setupSettingsModal() {
   });
 }
 
+function getTopicSortOrder(topicId = topic?.id) {
+  if (!topicId) return 'asc';
+  return localStorage.getItem(`mw_sort_${topicId}`) === 'desc' ? 'desc' : 'asc';
+}
+function buildTopicVolumes(targetTopic, sortOrder = 'asc') {
+  const tracks = targetTopic?.tracks || [];
+  const entries = tracks.map((item, originalIndex) => ({ item, originalIndex }));
+  if (tracks.length <= 12) return null;
+
+  let groups;
+  if (targetTopic.id === 'daodejing' && tracks.length === 107) {
+    groups = [
+      { id: 'ddj-intro', title: '导读与绪论', subtitle: '001–008 集 · 引言、推荐语与道家源流', entries: entries.slice(0, 8) },
+      { id: 'ddj-dao-1', title: '《道经》上 · 第 1–18 章', subtitle: '009–032 集 · 大道本源与无为修身', entries: entries.slice(8, 32) },
+      { id: 'ddj-dao-2', title: '《道经》下 · 第 19–37 章', subtitle: '033–051 集 · 见素抱朴与道法自然', entries: entries.slice(32, 51) },
+      { id: 'ddj-de-1', title: '《德经》上 · 第 38–59 章', subtitle: '052–075 集 · 上德不德与清净守中', entries: entries.slice(51, 75) },
+      { id: 'ddj-de-2', title: '《德经》下 · 第 60–81 章', subtitle: '076–098 集 · 治大国若烹小鲜与为而不争', entries: entries.slice(75, 98) },
+      { id: 'ddj-extra', title: '时代答疑与全文朗诵', subtitle: '099–107 集 · 问道大时代演讲与全文朗诵', entries: entries.slice(98, 107) }
+    ];
+  } else {
+    groups = [];
+    const chunkSize = 20;
+    for (let start = 0; start < entries.length; start += chunkSize) {
+      const slice = entries.slice(start, start + chunkSize);
+      const fromNum = String(start + 1).padStart(3, '0');
+      const toNum = String(start + slice.length).padStart(3, '0');
+      groups.push({
+        id: `vol-${start}`,
+        title: `第 ${fromNum}–${toNum} 集`,
+        subtitle: `共 ${slice.length} 集`,
+        entries: slice
+      });
+    }
+  }
+
+  if (sortOrder === 'desc') {
+    return groups.slice().reverse().map(g => ({ ...g, entries: g.entries.slice().reverse() }));
+  }
+  return groups;
+}
+function findVolumeIdForTrack(targetTopic, targetTrackId) {
+  const volumes = buildTopicVolumes(targetTopic, 'asc');
+  if (!volumes) return null;
+  const found = volumes.find(v => v.entries.some(e => e.item.id === targetTrackId));
+  return found ? found.id : volumes[0]?.id || null;
+}
+
 function scrollToActiveTrack({ behavior = 'smooth', block = 'center', flash = true } = {}) {
+  let needsRerender = false;
   if (listFilterState.query || listFilterState.mode !== 'all') {
     listFilterState = { query: '', mode: 'all' };
     const searchInput = byId('trackSearchInput');
     if (searchInput) searchInput.value = '';
     const clearBtn = byId('btnClearSearch');
     if (clearBtn) clearBtn.hidden = true;
-    document.querySelectorAll('.filter-chip').forEach(c => c.classList?.toggle?.('active', c.dataset.filter === 'all'));
-    if (typeof renderList === 'function' && topic) renderList();
+    document.querySelectorAll('#libraryFilterBar .filter-chip').forEach(c => c.classList?.toggle?.('active', c.dataset.filter === 'all'));
+    needsRerender = true;
   }
+  if (topic && track) {
+    const volId = findVolumeIdForTrack(topic, track.id);
+    if (volId && !expandedVolumeIds.has(volId)) {
+      expandedVolumeIds.add(volId);
+      needsRerender = true;
+    }
+  }
+  if (needsRerender && typeof renderList === 'function' && topic) renderList();
+
   requestAnimationFrame(() => {
     const activeRow = byId('trackList')?.querySelector('[aria-current="true"]');
     if (!activeRow) return;
-    const parentLi = activeRow.closest?.('li');
-    if (parentLi && parentLi.dataset?.folded === 'true') {
-      listFoldState.forceAll = true;
-      renderList();
-      const refreshed = byId('trackList')?.querySelector('[aria-current="true"]');
-      if (refreshed) {
-        refreshed.scrollIntoView({ behavior, block });
-        if (flash) {
-          refreshed.classList.remove('track-row-locate-pulse');
-          void refreshed.offsetWidth;
-          refreshed.classList.add('track-row-locate-pulse');
-          setTimeout(() => refreshed.classList.remove('track-row-locate-pulse'), 1800);
-        }
-      }
-      return;
-    }
     activeRow.scrollIntoView({ behavior, block });
     if (flash) {
       activeRow.classList.remove('track-row-locate-pulse');
@@ -340,14 +593,31 @@ function savedPosition(item) {
 }
 function renderList() {
   const total = topic.tracks.length;
-  const activeIdx = Math.max(0, topic.tracks.findIndex(item => item.id === track.id));
+  const sortOrder = getTopicSortOrder(topic.id);
   const hasFilter = Boolean(listFilterState.query.trim()) || listFilterState.mode !== 'all';
-  const isFoldEnabled = total > 6 && !listFoldState.forceAll && !hasFilter;
+  const volumes = !hasFilter ? buildTopicVolumes(topic, sortOrder) : null;
+
+  if (volumes && expandedVolumeIds.size === 0 && !listFoldState._manualEmpty) {
+    const activeVolId = findVolumeIdForTrack(topic, track.id);
+    if (activeVolId) expandedVolumeIds.add(activeVolId);
+  }
+
+  const btnSort = byId('btnToggleSortOrder');
+  if (btnSort) {
+    btnSort.hidden = total <= 1;
+    btnSort.textContent = sortOrder === 'desc' ? '倒序 ↓' : '正序 ↑';
+    btnSort.classList?.toggle?.('active', sortOrder === 'desc');
+  }
 
   const btnToggleAll = byId('btnToggleAllFold');
   if (btnToggleAll) {
-    btnToggleAll.textContent = listFoldState.forceAll ? '智能折叠' : '全部展开';
-    btnToggleAll.hidden = total <= 6 || hasFilter;
+    if (volumes) {
+      const allOpen = listFoldState.forceAll || volumes.every(v => expandedVolumeIds.has(v.id));
+      btnToggleAll.textContent = allOpen ? '仅展当前卷' : '展开全卷';
+      btnToggleAll.hidden = false;
+    } else {
+      btnToggleAll.hidden = true;
+    }
   }
 
   const filterBar = byId('libraryFilterBar');
@@ -356,37 +626,9 @@ function renderList() {
   const navBar = byId('trackNavigation');
   if (navBar && navBar.dataset) navBar.dataset.single = total <= 1 ? 'true' : 'false';
 
-  const queryLower = listFilterState.query.trim().toLowerCase();
-  const elements = [];
-  const futureCutoff = activeIdx + 5;
-  let visibleCount = 0;
-
-  topic.tracks.forEach((item, index) => {
-    const row = document.createElement('li');
+  const createTrackRowNode = (item, originalIndex, wrapperTag = 'li') => {
+    const row = document.createElement(wrapperTag);
     row.className = 'track-row track-row-item';
-    let isFolded = false;
-    if (isFoldEnabled) {
-      if (index < activeIdx && !listFoldState.expandPrev) {
-        isFolded = true;
-      } else if (index >= futureCutoff && !listFoldState.expandFuture) {
-        isFolded = true;
-      }
-    }
-    row.dataset.folded = isFolded ? 'true' : 'false';
-
-    let isFilteredOut = false;
-    if (hasFilter) {
-      const idxText = String(index + 1).padStart(3, '0');
-      const matchesQuery = !queryLower || item.title.toLowerCase().includes(queryLower) || idxText.includes(queryLower);
-      const prog = readProgress(item);
-      const matchesMode = listFilterState.mode === 'all' ||
-        (listFilterState.mode === 'uncompleted' && !prog.completed) ||
-        (listFilterState.mode === 'cached' && cacheKeys.has(item.id));
-      isFilteredOut = !(matchesQuery && matchesMode);
-    }
-    row.dataset.filteredOut = isFilteredOut ? 'true' : 'false';
-    if (!isFilteredOut) visibleCount++;
-
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'track-row';
@@ -397,11 +639,10 @@ function renderList() {
     topRow.className = 'track-row-top';
     const idxSpan = document.createElement('span');
     idxSpan.className = 'track-row-idx';
-    idxSpan.textContent = String(index + 1).padStart(3, '0');
+    idxSpan.textContent = String(originalIndex + 1).padStart(3, '0');
     const titleSpan = document.createElement('span');
     titleSpan.className = 'track-row-title';
-    const cleanedTitle = String(item.title || '').replace(/mp3$/i, '').replace(/_/g, ' · ');
-    titleSpan.textContent = cleanedTitle;
+    titleSpan.textContent = cleanEpisodeTitle(item.title);
     topRow.append(idxSpan, titleSpan);
 
     const bottomRow = document.createElement('span');
@@ -428,36 +669,120 @@ function renderList() {
       selectTrack(item, true, true);
     });
     row.append(button);
-    elements.push(row);
-  });
+    return row;
+  };
+
+  const queryLower = listFilterState.query.trim().toLowerCase();
+  const elements = [];
+  let visibleCount = 0;
+
+  if (volumes) {
+    for (const vol of volumes) {
+      const isExpanded = listFoldState.forceAll || expandedVolumeIds.has(vol.id);
+      const containsActive = vol.entries.some(e => e.item.id === track.id);
+      const doneCount = vol.entries.filter(e => readProgress(e.item).completed).length;
+
+      const groupLi = document.createElement('li');
+      groupLi.className = `volume-group ${isExpanded ? 'is-open' : ''} ${containsActive ? 'has-active-track' : ''}`;
+      groupLi.dataset.volumeId = vol.id;
+
+      const headerBtn = document.createElement('button');
+      headerBtn.type = 'button';
+      headerBtn.className = 'volume-header';
+      headerBtn.dataset.volumeToggle = vol.id;
+      headerBtn.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
+
+      const headerLeft = document.createElement('span');
+      headerLeft.className = 'volume-header-left';
+      const chevron = document.createElement('span');
+      chevron.className = 'volume-chevron';
+      chevron.setAttribute('aria-hidden', 'true');
+      chevron.textContent = '▾';
+      const titleBox = document.createElement('span');
+      titleBox.className = 'volume-title-box';
+      const nameRow = document.createElement('span');
+      nameRow.className = 'volume-name-row';
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'volume-name';
+      nameSpan.textContent = vol.title;
+      nameRow.append(nameSpan);
+      if (containsActive) {
+        const playingTag = document.createElement('span');
+        playingTag.className = 'volume-playing-tag';
+        playingTag.textContent = '当前在听';
+        nameRow.append(playingTag);
+      }
+      const subSpan = document.createElement('span');
+      subSpan.className = 'volume-subtitle';
+      subSpan.textContent = vol.subtitle;
+      titleBox.append(nameRow, subSpan);
+      headerLeft.append(chevron, titleBox);
+
+      const statsBadge = document.createElement('span');
+      statsBadge.className = `volume-stats-badge ${doneCount === vol.entries.length ? 'is-complete' : ''}`;
+      statsBadge.dataset.volumeStats = vol.id;
+      statsBadge.textContent = doneCount === vol.entries.length
+        ? `✓ 已听完 ${doneCount}/${vol.entries.length}`
+        : `已听 ${doneCount}/${vol.entries.length} 集`;
+
+      headerBtn.append(headerLeft, statsBadge);
+      headerBtn.addEventListener('click', () => {
+        const currentlyOpen = listFoldState.forceAll || expandedVolumeIds.has(vol.id);
+        if (listFoldState.forceAll) {
+          listFoldState.forceAll = false;
+          expandedVolumeIds = new Set(volumes.filter(v => v.id !== vol.id).map(v => v.id));
+        } else if (currentlyOpen) {
+          expandedVolumeIds.delete(vol.id);
+          listFoldState._manualEmpty = expandedVolumeIds.size === 0;
+        } else {
+          expandedVolumeIds = new Set([vol.id]);
+          listFoldState._manualEmpty = false;
+        }
+        renderList();
+        if (!currentlyOpen) {
+          requestAnimationFrame(() => {
+            byId('trackList')?.querySelector(`[data-volume-id="${vol.id}"]`)?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+          });
+        }
+      });
+
+      const bodyDiv = document.createElement('div');
+      bodyDiv.className = 'volume-body';
+      bodyDiv.hidden = !isExpanded;
+      for (const entry of vol.entries) {
+        bodyDiv.append(createTrackRowNode(entry.item, entry.originalIndex, 'div'));
+      }
+
+      groupLi.append(headerBtn, bodyDiv);
+      elements.push(groupLi);
+      visibleCount += vol.entries.length;
+    }
+  } else {
+    const baseEntries = topic.tracks.map((item, originalIndex) => ({ item, originalIndex }));
+    if (sortOrder === 'desc') baseEntries.reverse();
+    for (const { item, originalIndex } of baseEntries) {
+      const row = createTrackRowNode(item, originalIndex, 'li');
+      let isFilteredOut = false;
+      if (hasFilter) {
+        const idxText = String(originalIndex + 1).padStart(3, '0');
+        const matchesQuery = !queryLower || item.title.toLowerCase().includes(queryLower) || idxText.includes(queryLower);
+        const prog = readProgress(item);
+        const matchesMode = listFilterState.mode === 'all' ||
+          (listFilterState.mode === 'uncompleted' && !prog.completed) ||
+          (listFilterState.mode === 'cached' && cacheKeys.has(item.id));
+        isFilteredOut = !(matchesQuery && matchesMode);
+      }
+      row.dataset.filteredOut = isFilteredOut ? 'true' : 'false';
+      if (!isFilteredOut) visibleCount++;
+      elements.push(row);
+    }
+  }
 
   byId('trackList').replaceChildren(...elements);
 
   const emptyHint = byId('trackFilterEmpty');
   if (emptyHint) emptyHint.hidden = !hasFilter || visibleCount > 0;
 
-  const prevBanner = byId('foldPrevBanner');
-  const btnPrevToggle = byId('btnTogglePrevTracks');
-  if (prevBanner && btnPrevToggle) {
-    if (activeIdx > 0 && isFoldEnabled) {
-      prevBanner.hidden = false;
-      btnPrevToggle.textContent = listFoldState.expandPrev ? `收起前面 ${activeIdx} 集 ▴` : `展开前面 ${activeIdx} 集 ▾`;
-    } else {
-      prevBanner.hidden = true;
-    }
-  }
-
-  const futureBanner = byId('foldFutureBanner');
-  const btnFutureToggle = byId('btnFutureTracks') || byId('btnToggleFutureTracks');
-  if (futureBanner && btnFutureToggle) {
-    if (futureCutoff < total && isFoldEnabled) {
-      const remainingCount = total - futureCutoff;
-      futureBanner.hidden = false;
-      btnFutureToggle.textContent = listFoldState.expandFuture ? `收起后续 ${remainingCount} 集 ▴` : `展开后续 ${remainingCount} 集 ▾`;
-    } else {
-      futureBanner.hidden = true;
-    }
-  }
   const cachedCount = topic.tracks.filter(item => cacheKeys.has(item.id)).length;
   byId('topicCount').textContent = `${topic.tracks.length} 集 · 已缓存 ${cachedCount} 集`;
   byId('btnPrevious').disabled = topic.tracks.indexOf(track) === 0;
@@ -493,6 +818,7 @@ async function refreshCache() {
   cacheKeys = new Set(await AudioStore.keys());
   if (typeof prunePrefetchedBlobs === 'function') prunePrefetchedBlobs();
   renderList();
+  renderTopicSegments();
   updateOfflineStatus();
   globalThis.updateQuickImportPrompt?.();
 }
@@ -518,8 +844,14 @@ async function selectTrack(next, autoplay = false, intent = true) {
   blobURL = null;
   track = next;
   if (intent) globalThis.ListeningSync?.intent(track.id, 'select');
-  if (topic !== topics.find(item => item.tracks.includes(track))) resetImportSelection();
-  topic = topics.find(item => item.tracks.includes(track));
+  const nextOwner = topics.find(item => item.tracks.includes(track));
+  if (topic !== nextOwner) {
+    resetImportSelection();
+    globalThis.syncVolumeOnTrackChange?.(nextOwner, track.id, true);
+  } else {
+    globalThis.syncVolumeOnTrackChange?.(nextOwner, track.id, false);
+  }
+  topic = nextOwner;
   if (intent) {
     localStorage.setItem('mw_lastTrack', track.id);
     if (topic) localStorage.setItem(`mw_lastTrack_${topic.id}`, track.id);
@@ -686,8 +1018,39 @@ async function downloadTracks(items) {
     downloadController = null;
     byId('btnStopCache').hidden = true;
     renderList();
+    renderTopicSegments();
   }
 }
+
+// --- Volume State Sync & Live Stat Refresh ---
+globalThis.syncVolumeOnTrackChange = (targetTopic, targetTrackId, resetTopicVolumes = false) => {
+  if (!targetTopic) return;
+  const volId = findVolumeIdForTrack(targetTopic, targetTrackId);
+  if (resetTopicVolumes) {
+    listFoldState = { forceAll: false, _manualEmpty: false };
+    expandedVolumeIds = volId ? new Set([volId]) : new Set();
+  } else if (volId && !listFoldState.forceAll) {
+    expandedVolumeIds = new Set([volId]);
+    listFoldState._manualEmpty = false;
+  }
+};
+
+globalThis.refreshVolumeAndShelfStats = () => {
+  updateCurrentTopicBar();
+  const volumes = topic ? buildTopicVolumes(topic, getTopicSortOrder(topic.id)) : null;
+  if (volumes) {
+    for (const vol of volumes) {
+      const badge = byId('trackList')?.querySelector?.(`[data-volume-stats="${vol.id}"]`);
+      if (badge) {
+        const doneCount = vol.entries.filter(e => readProgress(e.item).completed).length;
+        badge.textContent = doneCount === vol.entries.length
+          ? `✓ 已听完 ${doneCount}/${vol.entries.length}`
+          : `已听 ${doneCount}/${vol.entries.length} 集`;
+        badge.classList?.toggle?.('is-complete', doneCount === vol.entries.length);
+      }
+    }
+  }
+};
 
 // --- iOS Lock-Screen Continuous Playback & Pre-Warming Engine ---
 const prefetchedBlobs = new Map();
@@ -915,7 +1278,7 @@ byId('btnAddBookmark')?.addEventListener('click', () => {
   status(`🔖 已记下 ${formatTime(current)} 触动时刻`);
 });
 
-// --- Library Search & Filter Controls ---
+// --- Library Search, Filter & Sort Controls ---
 function setupLibraryFilter() {
   const searchInput = byId('trackSearchInput');
   const clearBtn = byId('btnClearSearch');
@@ -935,10 +1298,10 @@ function setupLibraryFilter() {
       renderList();
     });
   }
-  document.querySelectorAll('.filter-chip').forEach(chip => {
+  document.querySelectorAll('#libraryFilterBar .filter-chip').forEach(chip => {
     chip.addEventListener('click', () => {
       listFilterState.mode = chip.dataset.filter || 'all';
-      document.querySelectorAll('.filter-chip').forEach(c => c.classList?.toggle?.('active', c === chip));
+      document.querySelectorAll('#libraryFilterBar .filter-chip').forEach(c => c.classList?.toggle?.('active', c === chip));
       renderList();
     });
   });
@@ -947,10 +1310,17 @@ function setupLibraryFilter() {
       listFilterState = { query: '', mode: 'all' };
       if (searchInput) searchInput.value = '';
       if (clearBtn) clearBtn.hidden = true;
-      document.querySelectorAll('.filter-chip').forEach(c => c.classList?.toggle?.('active', c.dataset.filter === 'all'));
+      document.querySelectorAll('#libraryFilterBar .filter-chip').forEach(c => c.classList?.toggle?.('active', c.dataset.filter === 'all'));
       renderList();
     });
   }
+  byId('btnToggleSortOrder')?.addEventListener('click', () => {
+    if (!topic) return;
+    const nextOrder = getTopicSortOrder(topic.id) === 'desc' ? 'asc' : 'desc';
+    if (nextOrder === 'asc') localStorage.removeItem(`mw_sort_${topic.id}`);
+    else localStorage.setItem(`mw_sort_${topic.id}`, 'desc');
+    renderList();
+  });
 }
 
 // --- Floating Mini-Player Bar when Scrolled Down ---
@@ -1006,34 +1376,37 @@ byId('topicSelect').replaceChildren(...topics.map(item => new Option(item.title,
 byId('topicSelect').addEventListener('change', event => {
   const nextTopic = topics.find(item => item.id === event.target.value);
   if (!nextTopic) return;
-  listFoldState = { expandPrev: false, expandFuture: false, forceAll: false };
   listFilterState = { query: '', mode: 'all' };
   const searchInput = byId('trackSearchInput');
   if (searchInput) searchInput.value = '';
   const clearBtn = byId('btnClearSearch');
   if (clearBtn) clearBtn.hidden = true;
-  document.querySelectorAll('.filter-chip').forEach(c => c.classList?.toggle?.('active', c.dataset.filter === 'all'));
+  document.querySelectorAll('#libraryFilterBar .filter-chip').forEach(c => c.classList?.toggle?.('active', c.dataset.filter === 'all'));
   const targetTrack = findActiveTrack(nextTopic);
+  globalThis.syncVolumeOnTrackChange?.(nextTopic, targetTrack?.id, true);
   selectTrack(targetTrack, false, true);
   scrollToActiveTrack({ behavior: 'smooth', block: 'center', flash: true });
 });
 renderTopicSegments();
 byId('btnToggleAllFold')?.addEventListener('click', () => {
-  listFoldState.forceAll = !listFoldState.forceAll;
+  const volumes = topic ? buildTopicVolumes(topic, getTopicSortOrder(topic.id)) : null;
+  if (!volumes) return;
+  const allOpen = listFoldState.forceAll || volumes.every(v => expandedVolumeIds.has(v.id));
+  if (allOpen) {
+    listFoldState.forceAll = false;
+    listFoldState._manualEmpty = false;
+    const activeVol = findVolumeIdForTrack(topic, track.id);
+    expandedVolumeIds = activeVol ? new Set([activeVol]) : new Set();
+  } else {
+    listFoldState.forceAll = true;
+    listFoldState._manualEmpty = false;
+    expandedVolumeIds = new Set(volumes.map(v => v.id));
+  }
   renderList();
-  scrollToActiveTrack({ behavior: 'smooth', block: 'center', flash: false });
 });
 setupSettingsModal();
 setupLibraryFilter();
 setupMiniPlayer();
-byId('btnTogglePrevTracks')?.addEventListener('click', () => {
-  listFoldState.expandPrev = !listFoldState.expandPrev;
-  renderList();
-});
-byId('btnToggleFutureTracks')?.addEventListener('click', () => {
-  listFoldState.expandFuture = !listFoldState.expandFuture;
-  renderList();
-});
 
 byId('btnPrevious').addEventListener('click', () => { globalThis.unlockAudioBridge?.(); nextTrack(-1); });
 byId('btnNext').addEventListener('click', () => { globalThis.unlockAudioBridge?.(); nextTrack(1); });
