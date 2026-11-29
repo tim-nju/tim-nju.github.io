@@ -5,8 +5,11 @@
   const DEFAULT_BUNDLE_ID = "20261129-aaronson";
   const state = {
     bundleId: DEFAULT_BUNDLE_ID,
+    cryptoKey: null,
     manifest: null,
     blobUrls: {},
+    inflight: {},
+    unlocked: false,
     activeScheme: "B",
   };
 
@@ -51,6 +54,45 @@
       cryptoKey,
       ctAndTag
     );
+  }
+
+  async function ensureAssetLoaded(assetKey) {
+    if (state.blobUrls[assetKey]) {
+      return state.blobUrls[assetKey];
+    }
+    if (state.inflight[assetKey]) {
+      return state.inflight[assetKey];
+    }
+    const info = state.manifest?.assets?.[assetKey];
+    if (!info) {
+      return null;
+    }
+    const baseDir = `./sealed/${encodeURIComponent(state.bundleId)}`;
+    const promise = (async () => {
+      const res = await fetch(`${baseDir}/${info.chunkFile}`);
+      if (!res.ok) {
+        throw new Error(`媒体分块下载失败: ${assetKey}`);
+      }
+      const plainBuf = await decryptAsset(await res.arrayBuffer(), state.cryptoKey, state.bundleId, assetKey);
+      const hex = await sha256Hex(plainBuf);
+      if (hex !== info.sha256) {
+        throw new Error(`SHA-256 完整性校验未通过: ${assetKey}`);
+      }
+      const blob = new Blob([plainBuf], { type: info.mime });
+      const entry = {
+        url: URL.createObjectURL(blob),
+        fileName: info.fileName,
+        mime: info.mime,
+      };
+      state.blobUrls[assetKey] = entry;
+      return entry;
+    })();
+    state.inflight[assetKey] = promise;
+    try {
+      return await promise;
+    } finally {
+      delete state.inflight[assetKey];
+    }
   }
 
   // Strict allowlist sanitizer for WeChat inline-styled rich HTML
@@ -123,7 +165,7 @@
   async function unlockBundle(bundleId, keyToken) {
     const statusEl = $("vault-status");
     statusEl.style.color = "#1f4e43";
-    statusEl.textContent = "正在校验 256-bit 密钥并本地解密媒体包...";
+    statusEl.textContent = "正在校验 256-bit 密钥并秒开审发工作台...";
 
     const rawKey = b64urlToBytes(keyToken);
     if (rawKey.byteLength !== 32) {
@@ -145,32 +187,26 @@
     const manPlain = await decryptAsset(await manResp.arrayBuffer(), cryptoKey, bundleId, "manifest");
     const manifest = JSON.parse(new TextDecoder().decode(manPlain));
 
-    const entries = Object.entries(manifest.assets || {});
-    let done = 0;
-    await Promise.all(
-      entries.map(async ([assetKey, info]) => {
-        const res = await fetch(`${baseDir}/${info.chunkFile}`, { cache: "no-store" });
-        if (!res.ok) {
-          throw new Error(`媒体分块缺失: ${assetKey}`);
-        }
-        const plainBuf = await decryptAsset(await res.arrayBuffer(), cryptoKey, bundleId, assetKey);
-        const hex = await sha256Hex(plainBuf);
-        if (hex !== info.sha256) {
-          throw new Error(`SHA-256 完整性校验未通过: ${assetKey}`);
-        }
-        const blob = new Blob([plainBuf], { type: info.mime });
-        state.blobUrls[assetKey] = {
-          url: URL.createObjectURL(blob),
-          fileName: info.fileName,
-          mime: info.mime,
-        };
-        done += 1;
-        statusEl.textContent = `正在解密并校验高清音视频资产 (${done}/${entries.length})...`;
-      })
-    );
-
     state.bundleId = bundleId;
+    state.cryptoKey = cryptoKey;
     state.manifest = manifest;
+    state.unlocked = true;
+
+    // Preload Scheme B cards + avatars first (~1.5 MB) for instant visual readiness, then warm remaining assets in background
+    const priorityKeys = ["xhs_b_1", "xhs_b_2", "xhs_b_3", "xhs_b_4", "avatar1_img", "avatar2_img", "avatar3_img", "avatar4_img"];
+    await Promise.all(priorityKeys.filter((k) => manifest.assets[k]).map((k) => ensureAssetLoaded(k)));
+
+    // Kick off non-blocking background prefetch of videos and high-res wardrobe photos
+    const remainingKeys = Object.keys(manifest.assets).filter((k) => !priorityKeys.includes(k));
+    (async () => {
+      for (const k of remainingKeys) {
+        try {
+          await ensureAssetLoaded(k);
+        } catch (_err) {
+          // Individual asset retry handled on-demand
+        }
+      }
+    })();
   }
 
   function openLightbox(src) {
@@ -277,7 +313,7 @@
     container.appendChild(wrap);
   }
 
-  function renderScheme(code) {
+  async function renderScheme(code) {
     state.activeScheme = code;
     document.querySelectorAll(".scheme-btn").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.scheme === code);
@@ -297,20 +333,21 @@
 
     $("outfit-used-label").textContent = s.outfitUsed;
 
-    const vidAsset = state.blobUrls[s.videoAssetKey];
-    const audAsset = state.blobUrls[s.audioAssetKey];
     const videoEl = $("scheme-video");
-    if (vidAsset) {
+    videoEl.removeAttribute("src");
+    ensureAssetLoaded(s.videoAssetKey).then((vidAsset) => {
+      if (!vidAsset || state.activeScheme !== code) return;
       videoEl.src = vidAsset.url;
       const dlVid = $("download-video-btn");
       dlVid.href = vidAsset.url;
       dlVid.download = vidAsset.fileName;
-    }
-    if (audAsset) {
+    });
+    ensureAssetLoaded(s.audioAssetKey).then((audAsset) => {
+      if (!audAsset || state.activeScheme !== code) return;
       const dlAud = $("download-audio-btn");
       dlAud.href = audAsset.url;
       dlAud.download = audAsset.fileName;
-    }
+    });
 
     $("scheme-script-text").textContent = s.voiceScript;
     $("copy-script-btn").onclick = () => copyPlainText(s.voiceScript, `${s.code} 口播逐字稿`);
@@ -380,21 +417,15 @@
     const cardsGrid = $("xhs-cards-grid");
     cardsGrid.innerHTML = "";
     (xhs.cardAssetKeys || []).forEach((k, idx) => {
-      const asset = state.blobUrls[k];
-      if (!asset) return;
       const item = document.createElement("div");
       item.className = "xhs-card-item";
       const img = document.createElement("img");
-      img.src = asset.url;
       img.alt = `图卡 ${idx + 1}`;
-      img.addEventListener("click", () => openLightbox(asset.url));
       const foot = document.createElement("div");
       foot.className = "xhs-card-foot";
       const lbl = document.createElement("span");
       lbl.textContent = `第 ${idx + 1} 页`;
       const dl = document.createElement("a");
-      dl.href = asset.url;
-      dl.download = asset.fileName;
       dl.className = "btn-link";
       dl.textContent = "下载原图";
       foot.appendChild(lbl);
@@ -402,6 +433,14 @@
       item.appendChild(img);
       item.appendChild(foot);
       cardsGrid.appendChild(item);
+
+      ensureAssetLoaded(k).then((asset) => {
+        if (!asset) return;
+        img.src = asset.url;
+        img.addEventListener("click", () => openLightbox(asset.url));
+        dl.href = asset.url;
+        dl.download = asset.fileName;
+      });
     });
 
     // Comment Replies
@@ -428,6 +467,40 @@
     });
   }
 
+  function populateWardrobeView() {
+    const wGrid = $("wardrobe-grid");
+    if (wGrid.childElementCount > 0) return;
+    state.manifest.persona.outfits.forEach((o) => {
+      const card = document.createElement("div");
+      card.className = "wardrobe-card";
+      const img = document.createElement("img");
+      img.alt = o.name;
+      const info = document.createElement("div");
+      info.className = "wardrobe-info";
+      const title = document.createElement("div");
+      title.style.fontWeight = "700";
+      title.style.fontSize = "14px";
+      title.style.marginBottom = "8px";
+      title.textContent = o.name;
+      const dl = document.createElement("a");
+      dl.className = "btn btn-outline btn-sm";
+      dl.textContent = "⬇ 下载 2K 定妆母版";
+      info.appendChild(title);
+      info.appendChild(dl);
+      card.appendChild(img);
+      card.appendChild(info);
+      wGrid.appendChild(card);
+
+      ensureAssetLoaded(o.assetKey).then((asset) => {
+        if (!asset) return;
+        img.src = asset.url;
+        img.addEventListener("click", () => openLightbox(asset.url));
+        dl.href = asset.url;
+        dl.download = asset.fileName;
+      });
+    });
+  }
+
   function renderWorkbench() {
     const m = state.manifest;
     $("vault-gate").classList.add("hidden");
@@ -449,37 +522,6 @@
       div.appendChild(strong);
       div.appendChild(document.createTextNode(src.summary));
       srcList.appendChild(div);
-    });
-
-    // Wardrobe View
-    const wGrid = $("wardrobe-grid");
-    wGrid.innerHTML = "";
-    m.persona.outfits.forEach((o) => {
-      const asset = state.blobUrls[o.assetKey];
-      if (!asset) return;
-      const card = document.createElement("div");
-      card.className = "wardrobe-card";
-      const img = document.createElement("img");
-      img.src = asset.url;
-      img.alt = o.name;
-      img.addEventListener("click", () => openLightbox(asset.url));
-      const info = document.createElement("div");
-      info.className = "wardrobe-info";
-      const title = document.createElement("div");
-      title.style.fontWeight = "700";
-      title.style.fontSize = "14px";
-      title.style.marginBottom = "8px";
-      title.textContent = o.name;
-      const dl = document.createElement("a");
-      dl.href = asset.url;
-      dl.download = asset.fileName;
-      dl.className = "btn btn-outline btn-sm";
-      dl.textContent = "⬇ 下载 2K 定妆母版";
-      info.appendChild(title);
-      info.appendChild(dl);
-      card.appendChild(img);
-      card.appendChild(info);
-      wGrid.appendChild(card);
     });
 
     // Onboarding View
@@ -539,25 +581,42 @@
     const avEl = $("onboarding-avatars");
     avEl.innerHTML = "";
     m.persona.outfits.forEach((o, idx) => {
-      const avAsset = state.blobUrls[o.avatarKey];
-      if (!avAsset) return;
       const card = document.createElement("div");
       card.className = "avatar-card";
       const img = document.createElement("img");
-      img.src = avAsset.url;
       img.alt = `头像 ${idx + 1}`;
       const dl = document.createElement("a");
-      dl.href = avAsset.url;
-      dl.download = avAsset.fileName;
       dl.className = "btn btn-outline btn-sm";
       dl.style.width = "100%";
       dl.textContent = `下载头像 ${idx + 1}`;
       card.appendChild(img);
       card.appendChild(dl);
       avEl.appendChild(card);
+
+      ensureAssetLoaded(o.avatarKey).then((avAsset) => {
+        if (!avAsset) return;
+        img.src = avAsset.url;
+        dl.href = avAsset.url;
+        dl.download = avAsset.fileName;
+      });
     });
 
     renderScheme("B");
+  }
+
+  async function tryAutoUnlockFromHash() {
+    if (state.unlocked) return;
+    if (window.location.hash && window.location.hash.includes("k=")) {
+      try {
+        const { bundleId, keyToken } = parseInputCredentials(window.location.hash);
+        await unlockBundle(bundleId, keyToken);
+        window.history.replaceState(null, "", `${window.location.pathname}#unlocked=${encodeURIComponent(bundleId)}`);
+        renderWorkbench();
+      } catch (err) {
+        $("vault-status").style.color = "#9e3b33";
+        $("vault-status").textContent = `❌ 链接自动解密失败：${err.message || "请检查口令是否完整"}`;
+      }
+    }
   }
 
   function bindEvents() {
@@ -566,6 +625,9 @@
         document.querySelectorAll(".top-tab").forEach((t) => t.classList.remove("active"));
         tab.classList.add("active");
         const target = tab.dataset.view;
+        if (target === "wardrobe") {
+          populateWardrobeView();
+        }
         ["studio", "wardrobe", "onboarding"].forEach((v) => {
           $(`view-${v}`).classList.toggle("hidden", v !== target);
         });
@@ -594,22 +656,16 @@
         $("vault-status").textContent = `❌ 解密未通过：${err.message || "口令无效或数据已损坏"}`;
       }
     });
+
+    // Support unlocking when hash is appended/modified on an already-open tab
+    window.addEventListener("hashchange", () => {
+      tryAutoUnlockFromHash();
+    });
   }
 
-  async function boot() {
+  function boot() {
     bindEvents();
-    if (window.location.hash && window.location.hash.includes("k=")) {
-      try {
-        const { bundleId, keyToken } = parseInputCredentials(window.location.hash);
-        await unlockBundle(bundleId, keyToken);
-        // Clear secret fragment from browser history bar after unlocking in memory
-        window.history.replaceState(null, "", `${window.location.pathname}#unlocked=${encodeURIComponent(bundleId)}`);
-        renderWorkbench();
-      } catch (err) {
-        $("vault-status").style.color = "#9e3b33";
-        $("vault-status").textContent = `❌ 链接自动解密失败：${err.message || "请检查口令是否完整"}`;
-      }
-    }
+    tryAutoUnlockFromHash();
   }
 
   boot();
