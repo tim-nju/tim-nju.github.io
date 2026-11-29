@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "bundleId": "20261129-aaronson",
+  "cipher": "AES-256-GCM",
+  "manifestFile": "manifest.enc",
+  "chunkCount": 21
+}

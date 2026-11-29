@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex,nofollow" />
+  <title>主理人审发工作台 · News Workbench</title>
+  <link rel="stylesheet" href="./styles.css?v=1" />
+</head>
+<body>
+  <!-- Locked Vault Gate (shown whenever #k= key is missing or invalid) -->
+  <main id="vault-gate" class="vault-gate">
+    <div class="vault-card">
+      <div class="vault-eyebrow">END-TO-END ENCRYPTED STUDIO · AES-256-GCM</div>
+      <h1 class="vault-title">主理人私密审发工作台</h1>
+      <p class="vault-desc">
+        本工作台承载的所有真人定妆肖像、合成口播视频与未发布稿件均经 <code>AES-256-GCM</code> 端到端加密，公网服务器不存储任何明文图片或文字。请直接点击微信发给你的<strong>完整私密口令链接</strong>解锁，或在下方粘贴口令链接。
+      </p>
+      <form id="unlock-form" class="unlock-form">
+        <input
+          id="unlock-input"
+          type="password"
+          autocomplete="off"
+          placeholder="粘贴完整带 #k=... 的私密链接，或直接输入 43 位密钥口令"
+          class="unlock-input"
+        />
+        <button type="submit" class="btn btn-primary">本地解密并进入工作台</button>
+      </form>
+      <p id="vault-status" class="vault-status" role="status" aria-live="polite"></p>
+    </div>
+  </main>
+
+  <!-- Unlocked Studio Workbench -->
+  <div id="workbench-app" class="workbench-shell hidden">
+    <header class="topbar">
+      <div class="topbar-brand">
+        <span class="brand-dot"></span>
+        <div>
+          <div class="brand-title">第一信源 · 主理人审发工作台</div>
+          <div id="event-meta-line" class="brand-sub">加载中...</div>
+        </div>
+      </div>
+      <nav class="top-tabs" role="tablist" aria-label="工作台视图切换">
+        <button type="button" class="top-tab active" data-view="studio" id="tab-view-studio">今日四版方案审发 (A/B/C/D)</button>
+        <button type="button" class="top-tab" data-view="wardrobe" id="tab-view-wardrobe">四套 100% 锁脸衣橱</button>
+        <button type="button" class="top-tab" data-view="onboarding" id="tab-view-onboarding">新账号 5 分钟开号包</button>
+      </nav>
+      <div class="security-pill" title="密钥仅在当前浏览器内存中使用，不上传服务器">
+        🔒 本地内存已解密 · 零明文上云
+      </div>
+    </header>
+
+    <!-- View 1: 4 Schemes Comparison & Publishing Studio -->
+    <section id="view-studio" class="view-pane">
+      <div class="event-banner">
+        <div class="event-banner-main">
+          <span id="event-window-pill" class="pill pill-amber"></span>
+          <span id="event-slope-pill" class="pill pill-ink"></span>
+          <h2 id="event-headline" class="event-headline"></h2>
+          <p id="event-misconception" class="event-misconception"></p>
+        </div>
+      </div>
+
+      <div class="scheme-switcher" role="tablist" aria-label="四套方案切换">
+        <button type="button" class="scheme-btn active" data-scheme="B" id="btn-scheme-B">
+          <span class="scheme-tag">强烈推荐主线</span>
+          <strong>方案 B · 认知剪刀差精品号</strong>
+          <small>冲公众号 10万+ 与高单价流量主</small>
+        </button>
+        <button type="button" class="scheme-btn" data-scheme="D" id="btn-scheme-D">
+          <span class="scheme-tag">破圈转发大招</span>
+          <strong>方案 D · 事件即交互小沙盘</strong>
+          <small>20 秒抗破解自测器带动家庭群裂变</small>
+        </button>
+        <button type="button" class="scheme-btn" data-scheme="C" id="btn-scheme-C">
+          <span class="scheme-tag">后期产品储备</span>
+          <strong>方案 C · 创作者重装弹药包</strong>
+          <small>有流量信任后给同行供稿</small>
+        </button>
+        <button type="button" class="scheme-btn" data-scheme="A" id="btn-scheme-A">
+          <span class="scheme-tag scheme-tag-warn">反面对照组</span>
+          <strong>方案 A · 传统多赛道洗稿矩阵</strong>
+          <small>直观对比为何不走铺沥青老路</small>
+        </button>
+      </div>
+
+      <div id="scheme-summary-bar" class="scheme-summary-bar"></div>
+
+      <div class="studio-grid">
+        <!-- Left Column: Video Player + Primary Source Verification -->
+        <div class="panel">
+          <div class="panel-header">
+            <h3>1. 竖屏数字人成片 & 一手原件验真</h3>
+            <span id="outfit-used-label" class="muted-tag"></span>
+          </div>
+          <div class="video-stage">
+            <video id="scheme-video" class="portrait-video" controls playsinline preload="metadata"></video>
+          </div>
+          <div class="action-row">
+            <a id="download-video-btn" class="btn btn-primary btn-sm" download>⬇ 下载本版 MP4 视频</a>
+            <a id="download-audio-btn" class="btn btn-outline btn-sm" download>🎵 下载档位 D 纯音频</a>
+          </div>
+          <div class="script-box">
+            <div class="box-title-row">
+              <strong>口播提词器逐字稿</strong>
+              <button type="button" id="copy-script-btn" class="btn-link">复制口播稿</button>
+            </div>
+            <p id="scheme-script-text" class="script-text"></p>
+          </div>
+          <div class="sources-box">
+            <div class="box-title-row">
+              <strong>30 秒事实防翻车核验卡（英文一手原帖）</strong>
+            </div>
+            <div id="verified-sources-list" class="sources-list"></div>
+          </div>
+        </div>
+
+        <!-- Center Column: WeChat 10w+ Rich Article & Special Scheme C/D Modules -->
+        <div class="panel">
+          <div class="panel-header">
+            <h3>2. 微信公众号排版成品（一键粘贴后台）</h3>
+            <button type="button" id="copy-wechat-html-btn" class="btn btn-emerald btn-sm">
+              📋 一键带样式复制公众号正文
+            </button>
+          </div>
+          <div class="titles-box">
+            <div class="small-label">高打开率备选标题（点按钮直接复制）：</div>
+            <div id="wechat-titles-list" class="titles-list"></div>
+          </div>
+
+          <!-- Dynamic Special Module for Scheme C (4 Industry Packs) or Scheme D (Interactive Sandbox) -->
+          <div id="scheme-special-slot" class="special-slot hidden"></div>
+
+          <div class="wechat-preview-wrap">
+            <div class="wechat-preview-bar">公众号手机端真实排版预览（已全部转为微信白名单内联样式）</div>
+            <article id="wechat-article-preview" class="wechat-article-body"></article>
+          </div>
+        </div>
+
+        <!-- Right Column: Xiaohongshu Cards + Comment Copilot -->
+        <div class="panel">
+          <div class="panel-header">
+            <h3>3. 小红书图卡 & 评论区互动锦囊</h3>
+            <button type="button" id="copy-xhs-copy-btn" class="btn btn-outline btn-sm">📋 复制小红书文案</button>
+          </div>
+          <div class="xhs-copy-preview">
+            <div id="xhs-title-text" class="xhs-title"></div>
+            <pre id="xhs-body-text" class="xhs-body"></pre>
+          </div>
+          <div class="small-label">配套 3:4 高清图卡（点击单张放大或直接保存）：</div>
+          <div id="xhs-cards-grid" class="xhs-cards-grid"></div>
+
+          <div class="comments-copilot">
+            <div class="box-title-row">
+              <strong>评论区高赞回复锦囊（立住知性活人感）</strong>
+            </div>
+            <div id="comment-replies-list" class="replies-list"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- View 2: 4 Approved 100%-Likeness Outfits Wardrobe -->
+    <section id="view-wardrobe" class="view-pane hidden">
+      <div class="section-intro">
+        <h2>已锁定的四套 100% 本人五官「知性甜美装扮」母版库</h2>
+        <p>后续每日自动生产时，可根据当天话题调性自动轮换不同穿搭皮肤（声音统一使用已确认的 <code>BestTone 档位 D</code> 甜美学姐声线）。</p>
+      </div>
+      <div id="wardrobe-grid" class="wardrobe-grid"></div>
+    </section>
+
+    <!-- View 3: New Account 5-Minute Onboarding Kit -->
+    <section id="view-onboarding" class="view-pane hidden">
+      <div class="section-intro">
+        <h2>新账号 5 分钟开号物料包（防身份关联版）</h2>
+        <p>名字、简介、已裁切高清头像与首篇定调稿均已备齐；仅需主理人在自己的 Windows 电脑与本人手机上完成验证码与实名核验（约 3 分钟）。</p>
+      </div>
+      <div class="onboarding-grid">
+        <div class="panel">
+          <h3>① 推荐注册顺序与防关联操作清单</h3>
+          <p id="onboarding-strategy" class="highlight-note"></p>
+          <ol id="onboarding-steps" class="steps-list"></ol>
+        </div>
+        <div class="panel">
+          <h3>② 5 组高辨识度账号名 & 简介（一键复制）</h3>
+          <div id="onboarding-names" class="names-list"></div>
+          <h4 class="subhead">精选个人简介模板</h4>
+          <div id="onboarding-bios" class="bios-list"></div>
+        </div>
+        <div class="panel">
+          <h3>③ 已裁切 1:1 高清账号头像（点击直接下载上传）</h3>
+          <div id="onboarding-avatars" class="avatars-grid"></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Image Lightbox Modal -->
+  <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true">
+    <button type="button" id="lightbox-close" class="lightbox-close" aria-label="关闭大图">✕ 关闭</button>
+    <img id="lightbox-img" class="lightbox-img" alt="高清预览" />
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <script src="./app.js?v=1"></script>
+</body>
+</html>
