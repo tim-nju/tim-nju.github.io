@@ -331,7 +331,7 @@
     summaryBar.appendChild(mSpan);
     summaryBar.appendChild(tSpan);
 
-    $("outfit-used-label").textContent = s.outfitUsed;
+    $("outfit-used-label").textContent = `${s.outfitUsed} · MLX 音素口型同步`;
 
     const videoEl = $("scheme-video");
     videoEl.removeAttribute("src");
